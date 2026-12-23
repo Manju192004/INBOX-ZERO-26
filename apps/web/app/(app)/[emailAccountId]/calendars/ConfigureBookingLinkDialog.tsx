@@ -1,0 +1,334 @@
+"use client";
+
+import { useState, type ChangeEvent } from "react";
+import { Trash2 } from "lucide-react";
+import { Trans, useLingui } from "@lingui/react/macro";
+import { useAction } from "next-safe-action/hooks";
+import { Input } from "@/components/Input";
+import { Button } from "@/components/ui/button";
+import {
+  BookingLinkDialog,
+  BookingLinkDialogFooter,
+} from "./BookingLinkDialog";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item";
+import { toastError, toastSuccess } from "@/components/Toast";
+import { useBookingLinks } from "@/hooks/useBookingLinks";
+import { useAccount } from "@/providers/EmailAccountProvider";
+import { getActionErrorMessage } from "@/utils/error";
+import {
+  deleteBookingLinkAction,
+  updateBookingLinkAction,
+} from "@/utils/actions/booking";
+import { BookingLinkLocationType } from "@/generated/prisma/enums";
+import { cn } from "@/utils";
+import { isProviderVideoLocationType } from "@/utils/booking/location";
+import { BookingLinkFields, useBookingLinkForm } from "./BookingLinkFields";
+
+type BookingLink = NonNullable<
+  ReturnType<typeof useBookingLinks>["data"]
+>["bookingLinks"][number];
+type ConfigureBookingLinkTab = "general" | "advanced";
+
+type BookingLinkDialogProps = {
+  link: BookingLink;
+  onClose: () => void;
+  onSaved: () => void;
+};
+
+export function ConfigureBookingLinkDialog({
+  link,
+  onClose,
+  onSaved,
+}: BookingLinkDialogProps) {
+  const { t } = useLingui();
+  const [tab, setTab] = useState<ConfigureBookingLinkTab>("general");
+
+  const publicUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin.replace(/^https?:\/\//, "")}/book/${link.slug}`
+      : `/book/${link.slug}`;
+
+  return (
+    <BookingLinkDialog
+      title={t`Configure booking link`}
+      description={publicUrl}
+      onClose={onClose}
+      navigation={
+        <div className="border-b px-6">
+          <div className="flex gap-2">
+            <TabButton
+              active={tab === "general"}
+              onClick={() => setTab("general")}
+            >
+              <Trans>General</Trans>
+            </TabButton>
+            <TabButton
+              active={tab === "advanced"}
+              onClick={() => setTab("advanced")}
+            >
+              <Trans>Advanced</Trans>
+            </TabButton>
+          </div>
+        </div>
+      }
+    >
+      {tab === "general" && (
+        <GeneralTab link={link} onClose={onClose} onSaved={onSaved} />
+      )}
+      {tab === "advanced" && (
+        <AdvancedTab link={link} onClose={onClose} onSaved={onSaved} />
+      )}
+    </BookingLinkDialog>
+  );
+}
+
+function TabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "-mb-px border-b-2 px-3 py-3 text-sm font-medium transition-colors",
+        active
+          ? "border-blue-600 text-foreground"
+          : "border-transparent text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function GeneralTab({ link, onClose, onSaved }: BookingLinkDialogProps) {
+  const { t } = useLingui();
+  const { emailAccountId } = useAccount();
+  const { data } = useBookingLinks();
+
+  const [noticeDraft, setMinimumNoticeHours] = useState<string>();
+  const minimumNoticeHours =
+    noticeDraft ?? formatHours(link.minimumNoticeMinutes / 60);
+  const hadVideo = isProviderVideoLocationType(link.locationType);
+  const form = useBookingLinkForm(data, {
+    title: link.title,
+    slug: link.slug,
+    durationMinutes: link.durationMinutes,
+    destinationCalendarId: link.destinationCalendarId,
+    videoEnabled: hadVideo,
+    description: link.description ?? "",
+  });
+
+  const { executeAsync: updateLink, isExecuting: isSaving } = useAction(
+    updateBookingLinkAction.bind(null, emailAccountId),
+    {
+      onError: (error) => {
+        toastError({
+          description: getActionErrorMessage(
+            error.error,
+            t`Failed to update booking link`,
+          ),
+        });
+      },
+    },
+  );
+
+  const handleSave = async () => {
+    const minimumNoticeMinutes = parseMinimumNoticeHours(minimumNoticeHours);
+    if (minimumNoticeMinutes === null) {
+      toastError({
+        description: t`Minimum notice must be 0 hours or more.`,
+      });
+      return;
+    }
+
+    try {
+      const { videoEnabled, ...changes } = form.edits;
+      const result = await updateLink({
+        id: link.id,
+        ...changes,
+        ...(noticeDraft !== undefined && { minimumNoticeMinutes }),
+        ...(videoEnabled !== undefined &&
+          videoEnabled !== hadVideo && {
+            locationType:
+              videoEnabled && form.videoLocationType
+                ? form.videoLocationType
+                : BookingLinkLocationType.CUSTOM,
+          }),
+      });
+      if (hasActionResultError(result)) return;
+
+      toastSuccess({ description: t`Booking link updated` });
+      onSaved();
+    } catch (error) {
+      toastError({
+        description:
+          error instanceof Error
+            ? error.message
+            : t`Failed to update booking link`,
+      });
+    }
+  };
+
+  return (
+    <>
+      <BookingLinkFields form={form} slugPlaceholder="elie">
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>
+              <Trans>Minimum notice</Trans>
+            </ItemTitle>
+            <ItemDescription>
+              <Trans>Block new bookings this many hours into the future.</Trans>
+            </ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Input
+              type="number"
+              name="minimumNoticeHours"
+              min={0}
+              max={365 * 24}
+              step={0.25}
+              rightText={t`hours`}
+              className="w-24 tabular-nums"
+              registerProps={{
+                value: minimumNoticeHours,
+                onChange: (event: ChangeEvent<HTMLInputElement>) =>
+                  setMinimumNoticeHours(event.target.value),
+              }}
+            />
+          </ItemActions>
+        </Item>
+      </BookingLinkFields>
+      <DialogFooter onClose={onClose} onSave={handleSave} loading={isSaving} />
+    </>
+  );
+}
+
+function AdvancedTab({ link, onClose, onSaved }: BookingLinkDialogProps) {
+  const { t } = useLingui();
+  const { emailAccountId } = useAccount();
+  const { executeAsync: deleteLink, isExecuting: isDeleting } = useAction(
+    deleteBookingLinkAction.bind(null, emailAccountId),
+    {
+      onError: (error) => {
+        toastError({
+          description: getActionErrorMessage(
+            error.error,
+            t`Failed to delete booking link`,
+          ),
+        });
+      },
+    },
+  );
+
+  const handleDelete = async () => {
+    const confirmed = window.confirm(
+      t`Delete this booking link permanently? This cannot be undone.`,
+    );
+    if (!confirmed) return;
+
+    try {
+      const result = await deleteLink({ id: link.id });
+      if (hasActionResultError(result)) return;
+
+      toastSuccess({ description: t`Booking link deleted` });
+      onSaved();
+    } catch (error) {
+      toastError({
+        description:
+          error instanceof Error
+            ? error.message
+            : t`Failed to delete booking link`,
+      });
+    }
+  };
+
+  return (
+    <>
+      <div className="space-y-4 overflow-y-auto px-6 py-5">
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>
+              <Trans>Delete booking link</Trans>
+            </ItemTitle>
+            <ItemDescription>
+              <Trans>
+                Permanently remove this booking link and its booking history.
+              </Trans>
+            </ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Button
+              variant="destructiveSoft"
+              onClick={handleDelete}
+              loading={isDeleting}
+              Icon={Trash2}
+            >
+              <Trans>Delete</Trans>
+            </Button>
+          </ItemActions>
+        </Item>
+      </div>
+
+      <BookingLinkDialogFooter>
+        <Button variant="outline" onClick={onClose}>
+          <Trans>Close</Trans>
+        </Button>
+      </BookingLinkDialogFooter>
+    </>
+  );
+}
+function DialogFooter({
+  onClose,
+  onSave,
+  loading,
+}: {
+  onClose: () => void;
+  onSave: () => void;
+  loading: boolean;
+}) {
+  return (
+    <BookingLinkDialogFooter>
+      <Button variant="outline" onClick={onClose}>
+        <Trans>Cancel</Trans>
+      </Button>
+      <Button onClick={onSave} loading={loading}>
+        <Trans>Save</Trans>
+      </Button>
+    </BookingLinkDialogFooter>
+  );
+}
+
+function parseMinimumNoticeHours(value: string) {
+  const hours = Number(value);
+  if (!Number.isFinite(hours) || hours < 0 || hours > 365 * 24) return null;
+  return Math.round(hours * 60);
+}
+
+function formatHours(value: number) {
+  return Number.isInteger(value) ? String(value) : String(value.toFixed(2));
+}
+
+function hasActionResultError(
+  result:
+    | {
+        serverError?: string;
+        validationErrors?: unknown;
+      }
+    | undefined,
+) {
+  return Boolean(result?.serverError || result?.validationErrors);
+}

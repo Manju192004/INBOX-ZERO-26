@@ -1,0 +1,15 @@
+---
+description: 
+globs: 
+alwaysApply: false
+---
+# Digest processing
+
+Follow one email account through the queue and delivery stages. A summary reservation, a worker claim and a successful delivery represent different events.
+
+1. Rule execution enqueues a message in `apps/web/utils/digest/index.ts`. The consumer in `apps/web/app/api/ai/digest/route.ts` uses `apps/web/utils/digest/summary-limit.ts` for quota enforcement.
+2. Pending items are grouped in `apps/web/app/api/ai/digest/upsert-digest.ts`. Check `apps/web/__tests__/db/pending-digest.test.ts` for database behavior.
+3. The [schedule](schedule.mdc) determines which accounts are due. Workers claim pending or stale digests in `apps/web/utils/digest/claim-pending-digests.ts`. A reclaimed batch must reject renewal by its previous owner. See `apps/web/__tests__/db/digest-claim.test.ts`.
+4. Follow channel delivery in `apps/web/utils/digest/send-digest.ts` and email rendering in `packages/transactional-email/emails/digest.tsx`.
+
+For changes to summary content, run `pnpm -F inbox-zero-ai test-ai __tests__/ai-regression/ai-summarize-email-for-digest.test.ts` with a configured model.

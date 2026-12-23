@@ -1,0 +1,13 @@
+---
+description: 
+globs: 
+alwaysApply: false
+---
+# Knowledge base
+
+Knowledge is scoped to an email account. Two mailboxes owned by the same user may have different entries with the same title. Check the Knowledge model in `apps/web/prisma/schema.prisma` when changing ownership or uniqueness.
+
+- Read and edit entries in `apps/web/app/(app)/[emailAccountId]/assistant/knowledge/KnowledgeBase.tsx` and `apps/web/app/(app)/[emailAccountId]/assistant/knowledge/KnowledgeForm.tsx`.
+- Follow the account filter through `apps/web/app/api/knowledge/route.ts` and `apps/web/utils/actions/knowledge.ts`.
+- Trace draft generation from `apps/web/utils/reply-tracker/generate-draft.ts`. Stored knowledge and email history have separate extraction paths in `apps/web/utils/ai/knowledge/extract.ts` and `apps/web/utils/ai/knowledge/extract-from-email-history.ts`.
+- Evaluate relevance with `apps/web/__tests__/ai-regression/ai-extract-knowledge.test.ts`.

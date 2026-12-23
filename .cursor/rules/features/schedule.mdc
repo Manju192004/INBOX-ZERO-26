@@ -1,0 +1,14 @@
+---
+description: 
+globs: 
+alwaysApply: false
+---
+# Recurring schedules
+
+Start with the Schedule model in `apps/web/prisma/schema.prisma`. The shared calculations and weekday masks live in `apps/web/utils/schedule.ts`. Sunday is the high bit. Use the exported day constants to avoid reversing the order.
+
+Digest scheduling has an additional constraint. After downtime, advance from the scheduled slot to preserve the original cadence and skip missed slots so a backlog does not trigger repeated sends. See `apps/web/utils/digest/schedule.ts`.
+
+- Edit frequency and time in `apps/web/app/(app)/[emailAccountId]/settings/DigestSettingsForm.tsx`.
+- Trace due account selection in `apps/web/app/api/resend/digest/all/route.ts` and delivery in `apps/web/app/api/resend/digest/route.ts`.
+- Exercise shared recurrence in `apps/web/utils/schedule.test.ts` and overdue delivery in `apps/web/utils/digest/schedule.test.ts`.
